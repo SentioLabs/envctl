@@ -240,22 +240,22 @@ func TestReference_CLIArgs(t *testing.T) {
 		{
 			name: "item only - uses item get",
 			ref:  Reference{Item: testItem},
-			want: []string{cmdItem, "get", testItem, flagFormat, formatJSON},
+			want: []string{cmdItem, cmdGet, testItem, flagFormat, formatJSON},
 		},
 		{
 			name: "vault/item - uses item get with vault",
 			ref:  Reference{Vault: testVault, Item: testItem},
-			want: []string{cmdItem, "get", testItem, flagFormat, formatJSON, flagVault, testVault},
+			want: []string{cmdItem, cmdGet, testItem, flagFormat, formatJSON, flagVault, testVault},
 		},
 		{
 			name: "with field - uses read",
 			ref:  Reference{Vault: testVault, Item: testItem, Field: testFieldPassword},
-			want: []string{"read", testRefFull},
+			want: []string{cmdRead, testRefFull},
 		},
 		{
 			name: "with section and field - uses read",
 			ref:  Reference{Vault: testVault, Item: testItem, Section: testSectionLogin, Field: testFieldPassword},
-			want: []string{"read", "op://MyVault/MyItem/login/password"},
+			want: []string{cmdRead, "op://MyVault/MyItem/login/password"},
 		},
 	}
 
