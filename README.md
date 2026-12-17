@@ -42,6 +42,7 @@ A lightweight CLI tool that enables developers to use a secrets manager as the s
   - [Field Mapping](#how-1password-items-map-to-environment-variables)
   - [Creating Items](#creating-items-for-envctl)
   - [Authentication](#authentication-1)
+- [Using envctl as a Go Library](#using-envctl-as-a-go-library)
 - [CLI Reference](#cli-reference)
   - [Global Flags](#global-flags)
   - [Commands](#commands)
@@ -981,6 +982,50 @@ The 1Password backend uses biometric authentication via the desktop app:
 - **Linux**: System authentication via PolKit
 
 No tokens or credentials to manage - just unlock 1Password once per session.
+
+## Using envctl as a Go Library
+
+The `resolve` package reads one secret from Go code. It needs no `.envctl.yaml`. You pass backend settings in code, and AWS values go through the same encrypted [cache](#caching) as the CLI.
+
+```bash
+go get github.com/sentiolabs/envctl/resolve
+```
+
+```go
+import "github.com/sentiolabs/envctl/resolve"
+
+dbURL, err := resolve.Secret(ctx, resolve.Ref{
+	Backend: resolve.AWS,
+	Secret:  "myapp/prod",
+	Key:     "DATABASE_URL",
+}, resolve.Options{
+	AWS:     resolve.AWSOptions{Region: "us-east-1", Profile: "prod"},
+	NoCache: true,
+})
+switch {
+case errors.Is(err, resolve.ErrNotSignedIn):
+	// AWS SSO session expired or 1Password locked
+case errors.Is(err, resolve.ErrNotFound), errors.Is(err, resolve.ErrKeyNotFound):
+	// wrong secret or key name
+}
+```
+
+`Ref` takes the same parts as `secret_name#key_name`, plus the backend:
+
+| Backend | `Secret` | Empty `Key` returns |
+|---------|----------|---------------------|
+| `resolve.AWS` | Secret name or ARN | The stored value verbatim |
+| `resolve.OnePassword` | `item`, `vault/item` or `op://vault/item[/section]/field` | The field named in `Secret`, else `ErrKeyRequired` |
+
+A 1Password `Ref` names its field in `Secret` or in `Key`, not both.
+
+Empty `AWSOptions` fields fall back to the AWS SDK's default chain. `OnePasswordOptions` sets the default vault and the account.
+
+AWS values are cached by default with a 15-minute TTL. Set `NoCache` to skip the cache, or `CacheTTL` to change the TTL per call. A shorter `CacheTTL` also ignores cached values older than that TTL, and a negative one skips the cache. Entries are separated by region and by the access key ID of the credentials the SDK resolves. A cache hit therefore still needs valid AWS credentials.
+
+1Password values aren't cached unless you set `OnePasswordOptions.Cache`. A cached value skips 1Password's unlock prompt until it expires. Caching also needs a known account (`Account`, `OP_ACCOUNT` or `OP_SERVICE_ACCOUNT_TOKEN`), and entries are separated by account and vault.
+
+Errors are `*resolve.Error` values. Match them with `errors.Is` against `ErrNotFound`, `ErrKeyNotFound`, `ErrKeyRequired`, `ErrNotSignedIn`, `ErrAccessDenied`, `ErrBackendUnavailable` (no `op` CLI) or `ErrInvalidRef`. A canceled or expired `ctx` matches `context.Canceled` or `context.DeadlineExceeded`.
 
 ## CLI Reference
 
