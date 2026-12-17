@@ -12,6 +12,7 @@ import (
 	"time"
 
 	awssdk "github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/sentiolabs/envctl/internal/errors"
@@ -211,6 +212,20 @@ func TestNewSecretsClient_CacheKeyKeepsConfiguredRegion(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "us-west-2", c.Region(), "Region reports what the SDK resolved")
 	assert.Empty(t, c.region, "the CLI cache key stays on the configured region")
+}
+
+func TestFetchSecret_NonStringJSONValues(t *testing.T) {
+	fake := &fakeSecretValueAPI{output: &secretsmanager.GetSecretValueOutput{
+		SecretString: awssdk.String(`{"password":"pw","port":5432,"tls":true,"none":null,"opts":{"a":1}}`),
+	}}
+	c := NewSecretsClientWithAPI(fake, testRegionEast, ClientOptions{})
+
+	got, err := c.GetSecret(context.Background(), "app/dev")
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"password": "pw", "port": "5432", "tls": "true", "none": "", "opts": `{"a":1}`,
+	}, got)
 }
 
 func TestMapAWSError_MissingSSOTokenFileIsSignIn(t *testing.T) {

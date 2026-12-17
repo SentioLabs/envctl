@@ -198,14 +198,33 @@ func (c *SecretsClient) fetchSecret(ctx context.Context, secretName string) (map
 		return nil, &errors.InvalidSecretFormatError{SecretName: secretName}
 	}
 
-	// Try JSON first
-	var secrets map[string]string
-	if err := json.Unmarshal([]byte(*result.SecretString), &secrets); err == nil {
-		return secrets, nil
+	// Try a JSON object first. Non-string values come back as their JSON
+	// text, so one number in the object doesn't hide every other key.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(*result.SecretString), &fields); err == nil && fields != nil {
+		return jsonFieldsToStrings(fields), nil
 	}
 
 	// Fall back to plain text - expose as "_value" key
 	return map[string]string{"_value": strings.TrimSpace(*result.SecretString)}, nil
+}
+
+// jsonFieldsToStrings turns a JSON object's values into strings. Strings are
+// unquoted, null becomes empty and anything else keeps its JSON text.
+func jsonFieldsToStrings(fields map[string]json.RawMessage) map[string]string {
+	out := make(map[string]string, len(fields))
+	for k, raw := range fields {
+		var str string
+		switch {
+		case json.Unmarshal(raw, &str) == nil:
+			out[k] = str
+		case string(raw) == "null":
+			out[k] = ""
+		default:
+			out[k] = string(raw)
+		}
+	}
+	return out
 }
 
 // getSecretValue calls GetSecretValue with exponential backoff on retryable errors.

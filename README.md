@@ -622,6 +622,8 @@ Secrets in AWS Secrets Manager can be JSON objects or plain text:
 }
 ```
 
+Values that aren't strings come back as their JSON text: `5432` as `5432`, `true` as `true`, and a nested object as its JSON. `null` comes back empty.
+
 **Plain text secrets (single value):**
 ```
 my-redis-password
