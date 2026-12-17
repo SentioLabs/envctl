@@ -14,11 +14,8 @@ import (
 	"sync"
 )
 
-// File permission constants.
-const (
-	dirPerm  = 0o700
-	filePerm = 0o600
-)
+// dirPerm is the cache directory's mode. Entry files are 0600 (see writeFileAtomic).
+const dirPerm = 0o700
 
 // errCiphertextTooShort is returned when ciphertext is shorter than the nonce size.
 var errCiphertextTooShort = errors.New("ciphertext too short")
@@ -116,9 +113,27 @@ func (f *FileBackend) Set(key string, entry *Entry) error {
 		return err
 	}
 
-	// Write with restrictive permissions
-	path := f.entryPath(key)
-	return os.WriteFile(path, ciphertext, filePerm)
+	return writeFileAtomic(f.entryPath(key), ciphertext)
+}
+
+// writeFileAtomic writes data to a temp file in path's directory and renames
+// it into place, so a reader in another backend instance or process never
+// sees a partial entry. os.CreateTemp creates the file with mode 0600.
+func writeFileAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // no-op once the rename succeeds
+
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 // Delete removes a cache entry.
