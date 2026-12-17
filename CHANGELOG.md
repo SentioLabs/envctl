@@ -2,6 +2,24 @@
 
 All notable changes to envctl will be documented in this file.
 
+## [0.9.0](https://github.com/SentioLabs/envctl/compare/v0.8.0...v0.9.0) (2026-12-17)
+
+
+### Features
+
+* **resolve:** add a public package to read one secret ([baa2351](https://github.com/SentioLabs/envctl/commit/baa23519b5a7a4938cefb056821a9644539e917d))
+* **resolve:** add a public package to read one secret ([70f829e](https://github.com/SentioLabs/envctl/commit/70f829e3d379dd2b55ba60fe44e6b708a81260c5))
+
+
+### Bug Fixes
+
+* **aws:** read non-string JSON values as text ([1bebb30](https://github.com/SentioLabs/envctl/commit/1bebb30bb7439c24225a83707256054de8e12aa1))
+* **aws:** treat expired SSO sessions as credential errors ([bf1ff2f](https://github.com/SentioLabs/envctl/commit/bf1ff2fa08c2d4c6e809dfa6990f707e4f5e3153))
+* **cache:** ignore entries older than the reader's TTL ([5cda9de](https://github.com/SentioLabs/envctl/commit/5cda9de865f5a0fe6532b4a81eaf01560feab672))
+* **cache:** make concurrent writes safe across instances ([6b85809](https://github.com/SentioLabs/envctl/commit/6b858093f8419d2c18ed925536961d8ccb6c0645))
+* **onepassword:** keep whitespace in field values ([8ec21a1](https://github.com/SentioLabs/envctl/commit/8ec21a1b8fa889136a0656b9ae8d59eb13e9dbce))
+* **onepassword:** report sign-in failures as sign-in errors ([0a2a24c](https://github.com/SentioLabs/envctl/commit/0a2a24c961e97c598c5aac4b387d15c6c7400fc5))
+
 ## [0.8.0](https://github.com/SentioLabs/envctl/compare/v0.7.0...v0.8.0) (2026-11-16)
 
 
