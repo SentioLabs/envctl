@@ -42,7 +42,11 @@ type AWSError struct {
 
 func (e *AWSError) Error() string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "AWS %s failed for %q: %s", e.Operation, e.SecretName, e.Message)
+	if e.SecretName == "" {
+		fmt.Fprintf(&sb, "AWS %s failed: %s", e.Operation, e.Message)
+	} else {
+		fmt.Fprintf(&sb, "AWS %s failed for %q: %s", e.Operation, e.SecretName, e.Message)
+	}
 	if e.Hint != "" {
 		sb.WriteString("\n  Hint: ")
 		sb.WriteString(e.Hint)
@@ -74,6 +78,9 @@ type AccessDeniedError struct {
 }
 
 func (e *AccessDeniedError) Error() string {
+	if e.SecretName == "" {
+		return "access denied while resolving AWS credentials - check the role's trust policy and your IAM permissions"
+	}
 	return fmt.Sprintf("access denied to %q - check your IAM permissions", e.SecretName)
 }
 
@@ -107,8 +114,13 @@ const BackendOnePassword = "1password"
 // CredentialsError is returned when backend credentials are missing, invalid
 // or expired. Backend is empty for AWS and BackendOnePassword for 1Password.
 type CredentialsError struct {
-	Backend string
-	Message string
+	Backend    string
+	Message    string
+	Underlying error
+}
+
+func (e *CredentialsError) Unwrap() error {
+	return e.Underlying
 }
 
 func (e *CredentialsError) Error() string {

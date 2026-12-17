@@ -162,7 +162,7 @@ func TestMapAWSError(t *testing.T) {
 		var awsErr *errors.AWSError
 		require.ErrorAs(t, result, &awsErr)
 		assert.Equal(t, "my-secret", awsErr.SecretName)
-		assert.Equal(t, "GetSecretValue", awsErr.Operation)
+		assert.Equal(t, opGetSecretValue, awsErr.Operation)
 		assert.Contains(t, awsErr.Message, "network failure")
 	})
 }
@@ -184,7 +184,7 @@ func (f *fakeSecretValueAPI) GetSecretValue(
 }
 
 func newRawTestClient(fake *fakeSecretValueAPI, mgr *cache.Manager) *SecretsClient {
-	return &SecretsClient{client: fake, region: "us-east-1", cache: mgr}
+	return &SecretsClient{client: fake, region: testRegionEast, cache: mgr}
 }
 
 // newFileCache builds an encrypted file-backed cache rooted in a temp dir.
@@ -256,11 +256,11 @@ func TestGetSecretRaw_CachesUnderOwnKey(t *testing.T) {
 	assert.Equal(t, first, second)
 	assert.Equal(t, 1, fake.calls, "second read must come from cache")
 
-	parsed, err := mgr.Get("us-east-1", "app/plain")
+	parsed, err := mgr.Get(testRegionEast, "app/plain")
 	require.NoError(t, err)
 	assert.Nil(t, parsed, "raw fetch must not populate the parsed cache entry")
 
-	rawEntry, err := mgr.Get("us-east-1", rawCachePrefix+"app/plain")
+	rawEntry, err := mgr.Get(testRegionEast, rawCachePrefix+"app/plain")
 	require.NoError(t, err)
 	require.NotNil(t, rawEntry)
 	assert.NotEqual(t, "plain\n", rawEntry[rawCacheKey], "cached raw value is base64, not plaintext")
@@ -286,4 +286,47 @@ func TestGetSecret_StillTrimsPlainText(t *testing.T) {
 	got, err := c.GetSecret(t.Context(), "app/plain")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"_value": "v"}, got)
+}
+
+func TestMapAWSError_CredentialFailures(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{
+			name: "expired SSO session during identity resolution",
+			err: &smithy.OperationError{
+				ServiceID:     svcSecretsMgr,
+				OperationName: opGetSecretValue,
+				Err: fmt.Errorf("get identity: %w", fmt.Errorf("get credentials: %w",
+					stderrors.New("failed to refresh cached credentials, the SSO session has expired or is invalid"))),
+			},
+		},
+		{
+			name: "no credential source configured",
+			err: &smithy.OperationError{
+				ServiceID:     svcSecretsMgr,
+				OperationName: opGetSecretValue,
+				Err: fmt.Errorf("get identity: %w",
+					stderrors.New("failed to refresh cached credentials, no EC2 IMDS role found")),
+			},
+		},
+		{
+			name: codeExpiredToken,
+			err:  &mockAPIError{code: codeExpiredToken, message: "the security token is expired"},
+		},
+		{
+			name: "UnrecognizedClientException",
+			err:  &mockAPIError{code: "UnrecognizedClientException", message: "the security token is invalid"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := mapAWSError("my-secret", tt.err)
+
+			var cred *errors.CredentialsError
+			require.ErrorAs(t, result, &cred)
+			assert.True(t, isNonRetryableError(tt.err), "credential failures should not be retried")
+		})
+	}
 }
