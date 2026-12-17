@@ -194,7 +194,8 @@ func (c *Client) readField(ctx context.Context, ref *Reference) (string, error) 
 		return "", err
 	}
 
-	return strings.TrimSpace(string(output)), nil
+	// op read ends the value with one newline. Everything else is the value.
+	return strings.TrimSuffix(string(output), "\n"), nil
 }
 
 // runOP executes the op CLI with the given arguments.

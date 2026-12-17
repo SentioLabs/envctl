@@ -156,6 +156,15 @@ func TestGetSecretKey_FallbackReturnsEmptyField(t *testing.T) {
 	assert.Empty(t, got)
 }
 
+func TestGetSecretKey_PreservesWhitespace(t *testing.T) {
+	c := newFakeClient(fakeExec("  padded secret \n", "", nil))
+
+	got, err := c.GetSecretKey(context.Background(), opRefDev, "token")
+
+	require.NoError(t, err)
+	assert.Equal(t, "  padded secret ", got, "only op's trailing newline is removed")
+}
+
 func TestGetSecretKey_ItemNamedLikeSignInError(t *testing.T) {
 	for _, name := range []string{"biometric-api", "not signed in", "session expired"} {
 		t.Run(name, func(t *testing.T) {
