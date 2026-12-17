@@ -126,6 +126,12 @@ func (m *Manager) Get(region, secretName string) (map[string]string, error) {
 		return nil, nil //nolint:nilnil // nil,nil indicates cache miss (not an error)
 	}
 
+	// The writer's TTL set ExpiresAt. A reader with a shorter TTL must not
+	// accept an entry older than its own TTL.
+	if m.ttl > 0 && time.Since(entry.CachedAt) > m.ttl {
+		return nil, nil //nolint:nilnil // nil,nil indicates cache miss (not an error)
+	}
+
 	return entry.SecretData, nil
 }
 

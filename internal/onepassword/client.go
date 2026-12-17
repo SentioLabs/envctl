@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
+	"time"
 
 	"github.com/sentiolabs/envctl/internal/errors"
 )
@@ -14,9 +17,20 @@ import (
 // Client provides access to 1Password via the op CLI.
 // It implements the secrets.Client interface.
 type Client struct {
-	defaultVault string // Default vault to use when not specified in reference
-	account      string // Account shorthand for multi-account setups
+	defaultVault string   // Default vault to use when not specified in reference
+	account      string   // Account shorthand for multi-account setups
+	exec         ExecFunc // Runs the op binary; nil means execOP
 }
+
+// ExecFunc runs the op binary and returns its stdout and stderr.
+// Tests replace it to fake op without the binary installed.
+type ExecFunc func(ctx context.Context, args ...string) (stdout, stderr []byte, err error)
+
+// opWaitDelay bounds how long a killed op may hold its output pipes.
+const opWaitDelay = time.Second
+
+// signInRequired is the message for every 1Password sign-in failure.
+const signInRequired = "unlock 1Password or run 'op signin'"
 
 // ClientOptions configures the 1Password client.
 type ClientOptions struct {
@@ -37,6 +51,16 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	}, nil
 }
 
+// NewClientWithExec creates a client that runs op through exec.
+// It skips the check for the op binary.
+func NewClientWithExec(opts ClientOptions, exec ExecFunc) *Client {
+	return &Client{
+		defaultVault: opts.DefaultVault,
+		account:      opts.Account,
+		exec:         exec,
+	}
+}
+
 // Name returns the backend name.
 func (c *Client) Name() string {
 	return "1password"
@@ -50,7 +74,7 @@ func (c *Client) Name() string {
 func (c *Client) GetSecret(ctx context.Context, secretRef string) (map[string]string, error) {
 	ref, err := ParseReference(secretRef)
 	if err != nil {
-		return nil, &errors.SecretNotFoundError{SecretName: secretRef}
+		return nil, &errors.SecretNotFoundError{Backend: errors.BackendOnePassword, SecretName: secretRef}
 	}
 
 	// Use default vault if not specified
@@ -73,7 +97,7 @@ func (c *Client) GetSecret(ctx context.Context, secretRef string) (map[string]st
 func (c *Client) GetSecretKey(ctx context.Context, secretRef, key string) (string, error) {
 	ref, err := ParseReference(secretRef)
 	if err != nil {
-		return "", &errors.SecretNotFoundError{SecretName: secretRef}
+		return "", &errors.SecretNotFoundError{Backend: errors.BackendOnePassword, SecretName: secretRef}
 	}
 
 	// Use default vault if not specified
@@ -89,37 +113,53 @@ func (c *Client) GetSecretKey(ctx context.Context, secretRef, key string) (strin
 
 	// Try to read the field directly using op read
 	fieldRef := &Reference{
-		Vault: ref.Vault,
-		Item:  ref.Item,
-		Field: fieldName,
+		Vault:   ref.Vault,
+		Item:    ref.Item,
+		Section: ref.Section,
+		Field:   fieldName,
 	}
 
 	value, err := c.readField(ctx, fieldRef)
-	if err != nil {
-		// Fall back to getting the full item
-		item, itemErr := c.getItem(ctx, ref)
-		if itemErr != nil {
-			return "", itemErr
-		}
-
-		value = item.GetField(fieldName)
-		if value == "" {
-			// Collect available field names
-			var fields []string
-			for _, f := range item.Fields {
-				if f.Label != "" {
-					fields = append(fields, f.Label)
-				}
-			}
-			return "", &errors.KeyNotFoundError{
-				SecretName:    secretRef,
-				Key:           fieldName,
-				AvailableKeys: fields,
-			}
-		}
+	if err == nil {
+		return value, nil
 	}
 
-	return value, nil
+	// A second op call can't help after a sign-in failure or a canceled
+	// ctx. It would only prompt for unlock again.
+	if _, ok := stderrors.AsType[*errors.CredentialsError](err); ok {
+		return "", err
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", ctxErr
+	}
+	return c.fieldFromItem(ctx, ref, fieldName, secretRef)
+}
+
+// fieldFromItem fetches the whole item and finds the field in it. It's the
+// fallback when op read fails.
+func (c *Client) fieldFromItem(ctx context.Context, ref *Reference, fieldName, secretRef string) (string, error) {
+	// The ref must not name a field, or getItem would run "op read" again
+	// instead of "op item get".
+	item, err := c.getItem(ctx, &Reference{Vault: ref.Vault, Item: ref.Item})
+	if err != nil {
+		return "", err
+	}
+
+	if value, ok := item.LookupField(ref.Section, fieldName); ok {
+		return value, nil
+	}
+
+	var fields []string
+	for _, f := range item.Fields {
+		if f.Label != "" {
+			fields = append(fields, f.Label)
+		}
+	}
+	return "", &errors.KeyNotFoundError{
+		SecretName:    secretRef,
+		Key:           fieldName,
+		AvailableKeys: fields,
+	}
 }
 
 // getItem fetches a full 1Password item.
@@ -154,48 +194,89 @@ func (c *Client) readField(ctx context.Context, ref *Reference) (string, error) 
 		return "", err
 	}
 
-	return strings.TrimSpace(string(output)), nil
+	// op read ends the value with one newline. Everything else is the value.
+	return strings.TrimSuffix(string(output), "\n"), nil
 }
 
 // runOP executes the op CLI with the given arguments.
 func (c *Client) runOP(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "op", args...)
+	run := c.exec
+	if run == nil {
+		run = execOP
+	}
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err := cmd.Run()
+	stdout, stderr, err := run(ctx, args...)
 	if err != nil {
-		stderrStr := stderr.String()
-		if strings.Contains(stderrStr, "not signed in") ||
-			strings.Contains(stderrStr, "session expired") ||
-			strings.Contains(stderrStr, "biometric") {
-			return nil, &errors.CredentialsError{
-				Message: "1Password authentication required. Please unlock 1Password or run 'op signin'",
-			}
+		// A canceled or timed-out op reports "signal: killed". Return the
+		// context's error so callers can tell a timeout from a backend failure.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		stderrStr := string(stderr)
+		if isSignInError(withoutQuoted(stderrStr)) {
+			return nil, &errors.CredentialsError{Backend: errors.BackendOnePassword, Message: signInRequired}
 		}
 		return nil, fmt.Errorf("op command failed: %s", stderrStr)
 	}
 
-	return stdout.Bytes(), nil
+	return stdout, nil
+}
+
+// execOP runs the real op binary. CommandContext kills it when ctx ends.
+func execOP(ctx context.Context, args ...string) (stdout, stderr []byte, err error) {
+	cmd := exec.CommandContext(ctx, "op", args...)
+	// Bound how long Run waits on op's pipes after ctx ends, in case a
+	// child process still holds them.
+	cmd.WaitDelay = opWaitDelay
+
+	var out, errOut bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+
+	err = cmd.Run()
+	return out.Bytes(), errOut.Bytes(), err
+}
+
+// quoted matches the item, vault and field names op quotes in its errors.
+var quoted = regexp.MustCompile(`"[^"]*"`)
+
+// withoutQuoted drops quoted names from an op error, so an item named
+// "biometric-api" can't read as a sign-in failure.
+func withoutQuoted(msg string) string {
+	return quoted.ReplaceAllString(msg, `""`)
+}
+
+// isSignInError reports whether op's stderr says the session is missing or locked.
+func isSignInError(stderr string) bool {
+	return strings.Contains(stderr, "not signed in") ||
+		strings.Contains(stderr, "not currently signed in") ||
+		strings.Contains(stderr, "session expired") ||
+		strings.Contains(stderr, "biometric")
 }
 
 // mapError converts op CLI errors to envctl error types.
 func (c *Client) mapError(secretRef string, err error) error {
-	errStr := err.Error()
+	// runOP already classified these. Matching their text below would turn
+	// a sign-in failure into "not found".
+	if _, ok := stderrors.AsType[*errors.CredentialsError](err); ok {
+		return err
+	}
+	if stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+
+	errStr := withoutQuoted(err.Error())
 
 	if strings.Contains(errStr, "isn't an item") ||
+		strings.Contains(errStr, "isn't a vault") ||
 		strings.Contains(errStr, "not found") ||
 		strings.Contains(errStr, "doesn't exist") {
-		return &errors.SecretNotFoundError{SecretName: secretRef}
+		return &errors.SecretNotFoundError{Backend: errors.BackendOnePassword, SecretName: secretRef}
 	}
 
 	if strings.Contains(errStr, "not signed in") ||
 		strings.Contains(errStr, "session expired") {
-		return &errors.CredentialsError{
-			Message: "1Password authentication required. Please unlock 1Password or run 'op signin'",
-		}
+		return &errors.CredentialsError{Backend: errors.BackendOnePassword, Message: signInRequired}
 	}
 
 	if strings.Contains(errStr, "access denied") ||
@@ -210,7 +291,8 @@ func (c *Client) mapError(secretRef string, err error) error {
 func checkCLI() error {
 	_, err := exec.LookPath("op")
 	if err != nil {
-		return &errors.CredentialsError{
+		return &errors.BackendUnavailableError{
+			Backend: errors.BackendOnePassword,
 			Message: "1Password CLI (op) not found. " +
 				"Please install it: https://developer.1password.com/docs/cli/get-started/",
 		}

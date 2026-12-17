@@ -107,13 +107,19 @@ func (item *Item) ToMap(filter FieldFilter) map[string]string {
 	return result
 }
 
-// GetField returns the value of a field by label.
-// Returns empty string if not found.
-func (item *Item) GetField(label string) string {
+// LookupField finds a field by label or ID, as op read does. When section is
+// set, only fields in the section with that label or ID match. The bool
+// reports whether the field exists, so an empty value is still found.
+func (item *Item) LookupField(section, name string) (string, bool) {
 	for _, field := range item.Fields {
-		if field.Label == label {
-			return field.Value
+		if field.Label != name && field.ID != name {
+			continue
 		}
+		if section != "" && (field.Section == nil ||
+			(field.Section.Label != section && field.Section.ID != section)) {
+			continue
+		}
+		return field.Value, true
 	}
-	return ""
+	return "", false
 }

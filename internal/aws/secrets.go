@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	stderrors "errors"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 	"github.com/sentiolabs/envctl/internal/cache"
 	"github.com/sentiolabs/envctl/internal/errors"
 )
@@ -32,8 +34,9 @@ const rawCachePrefix = "raw:"
 // rawCacheKey is the single key inside a raw cache entry's map.
 const rawCacheKey = "_raw"
 
-// secretValueAPI is the one Secrets Manager call this client needs.
-type secretValueAPI interface {
+// SecretValueAPI is the one Secrets Manager call this client needs.
+// *secretsmanager.Client satisfies it. Tests pass a fake.
+type SecretValueAPI interface {
 	GetSecretValue(
 		ctx context.Context,
 		params *secretsmanager.GetSecretValueInput,
@@ -43,11 +46,13 @@ type secretValueAPI interface {
 
 // SecretsClient provides access to AWS Secrets Manager.
 type SecretsClient struct {
-	client  secretValueAPI
-	region  string
-	cache   *cache.Manager
-	noCache bool
-	refresh bool
+	client         SecretValueAPI
+	region         string // configured region; keys the CLI cache
+	resolvedRegion string // region the SDK settled on
+	credentials    aws.CredentialsProvider
+	cache          *cache.Manager
+	noCache        bool
+	refresh        bool
 }
 
 // ClientOptions configures the secrets client.
@@ -57,6 +62,10 @@ type ClientOptions struct {
 	Cache   *cache.Manager
 	NoCache bool // Bypass cache for this request
 	Refresh bool // Force refresh and update cache
+
+	// Credentials answers Identity for a client built with
+	// NewSecretsClientWithAPI. NewSecretsClientWithOptions ignores it.
+	Credentials aws.CredentialsProvider
 }
 
 // NewSecretsClient creates a new Secrets Manager client.
@@ -77,18 +86,82 @@ func NewSecretsClientWithOptions(ctx context.Context, opts ClientOptions) (*Secr
 
 	cfg, err := config.LoadDefaultConfig(ctx, loadOpts...)
 	if err != nil {
-		return nil, &errors.CredentialsError{Message: err.Error()}
+		if _, ok := stderrors.AsType[config.SharedConfigProfileNotExistError](err); ok {
+			return nil, &errors.CredentialsError{Message: err.Error(), Underlying: err}
+		}
+		return nil, &errors.AWSError{
+			Operation:  "LoadConfig",
+			Message:    err.Error(),
+			Hint:       "Check your AWS configuration and AWS_* environment variables",
+			Underlying: err,
+		}
 	}
 
-	client := secretsmanager.NewFromConfig(cfg)
-
+	// The CLI cache stays keyed by the configured region. Keying it by the
+	// SDK's region would let an implicit-region read match an entry another
+	// profile cached under an explicit region.
 	return &SecretsClient{
-		client:  client,
-		region:  opts.Region,
-		cache:   opts.Cache,
-		noCache: opts.NoCache,
-		refresh: opts.Refresh,
+		client:         secretsmanager.NewFromConfig(cfg),
+		region:         opts.Region,
+		resolvedRegion: cfg.Region,
+		credentials:    cfg.Credentials,
+		cache:          opts.Cache,
+		noCache:        opts.NoCache,
+		refresh:        opts.Refresh,
 	}, nil
+}
+
+// NewSecretsClientWithAPI builds a client around an existing API value.
+// region is the region api talks to. opts.Region and opts.Profile are ignored.
+func NewSecretsClientWithAPI(api SecretValueAPI, region string, opts ClientOptions) *SecretsClient {
+	return &SecretsClient{
+		client:         api,
+		region:         region,
+		resolvedRegion: region,
+		credentials:    opts.Credentials,
+		cache:          opts.Cache,
+		noCache:        opts.NoCache,
+		refresh:        opts.Refresh,
+	}
+}
+
+// Identity names whose secrets the client reads, so callers can keep cached
+// values from different principals apart. Static keys are named by their
+// key ID. Expiring credentials (SSO, assume-role) get a new key ID in every
+// process, so they're named by account. Identity returns "" when expiring
+// credentials don't report an account. It resolves credentials, which may
+// call AWS, and classifies failures as mapAWSError does.
+func (c *SecretsClient) Identity(ctx context.Context) (string, error) {
+	if c.credentials == nil {
+		return "", &errors.CredentialsError{Message: "no credential provider configured"}
+	}
+	creds, err := c.credentials.Retrieve(ctx)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		if isAccessDenied(err) {
+			return "", &errors.AccessDeniedError{}
+		}
+		if credentialFailure(err, true) {
+			return "", &errors.CredentialsError{Message: err.Error(), Underlying: err}
+		}
+		return "", &errors.AWSError{
+			Operation:  "RetrieveCredentials",
+			Message:    err.Error(),
+			Hint:       "Check your network connectivity",
+			Underlying: err,
+		}
+	}
+
+	switch {
+	case !creds.CanExpire:
+		return "key=" + creds.AccessKeyID, nil
+	case creds.AccountID != "":
+		return "account=" + creds.AccountID, nil
+	default:
+		return "", nil
+	}
 }
 
 // GetSecret retrieves all key-value pairs from a secret.
@@ -125,14 +198,33 @@ func (c *SecretsClient) fetchSecret(ctx context.Context, secretName string) (map
 		return nil, &errors.InvalidSecretFormatError{SecretName: secretName}
 	}
 
-	// Try JSON first
-	var secrets map[string]string
-	if err := json.Unmarshal([]byte(*result.SecretString), &secrets); err == nil {
-		return secrets, nil
+	// Try a JSON object first. Non-string values come back as their JSON
+	// text, so one number in the object doesn't hide every other key.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(*result.SecretString), &fields); err == nil && fields != nil {
+		return jsonFieldsToStrings(fields), nil
 	}
 
 	// Fall back to plain text - expose as "_value" key
 	return map[string]string{"_value": strings.TrimSpace(*result.SecretString)}, nil
+}
+
+// jsonFieldsToStrings turns a JSON object's values into strings. Strings are
+// unquoted, null becomes empty and anything else keeps its JSON text.
+func jsonFieldsToStrings(fields map[string]json.RawMessage) map[string]string {
+	out := make(map[string]string, len(fields))
+	for k, raw := range fields {
+		var str string
+		switch {
+		case json.Unmarshal(raw, &str) == nil:
+			out[k] = str
+		case string(raw) == "null":
+			out[k] = ""
+		default:
+			out[k] = string(raw)
+		}
+	}
+	return out
 }
 
 // getSecretValue calls GetSecretValue with exponential backoff on retryable errors.
@@ -264,11 +356,67 @@ func isNonRetryableError(err error) bool {
 		return true
 	}
 
-	if isAccessDenied(err) {
+	if isAccessDenied(err) || isCredentialsError(err) {
 		return true
 	}
 
 	return false
+}
+
+// credentialErrorCodes are API error codes for missing, invalid or expired
+// credentials, from Secrets Manager, STS, SSO and SSO OIDC. Signing in again
+// fixes each of them.
+var credentialErrorCodes = map[string]bool{
+	"ExpiredTokenException":       true, // STS, SSO OIDC
+	"ExpiredToken":                true,
+	"UnrecognizedClientException": true,
+	"InvalidClientTokenId":        true,
+	"InvalidIdentityToken":        true, // STS web identity
+	"UnauthorizedException":       true, // SSO GetRoleCredentials: revoked or expired token
+	"InvalidGrantException":       true, // SSO OIDC: refresh token expired
+	"InvalidClientException":      true, // SSO OIDC: registered client expired
+	"UnauthorizedClientException": true,
+}
+
+// isCredentialsError reports whether err means the caller has no usable
+// credentials. The SDK resolves credentials lazily on the first request and
+// wraps a failure as "get identity: ...". An expired SSO session lands there.
+// So do timeouts, network failures and access denied while assuming a role.
+// Those are excluded, because signing in again wouldn't fix them.
+func isCredentialsError(err error) bool {
+	return credentialFailure(err, strings.Contains(err.Error(), "get identity:"))
+}
+
+// credentialFailure reports whether err means the caller must sign in.
+// resolving says err came from resolving credentials, where an error with
+// no API code (a missing SSO token file, no provider at all) means that too.
+func credentialFailure(err error, resolving bool) bool {
+	if isContextError(err) || isNetworkError(err) || isAccessDenied(err) {
+		return false
+	}
+	if apiErr, ok := stderrors.AsType[smithy.APIError](err); ok {
+		return credentialErrorCodes[apiErr.ErrorCode()]
+	}
+	return resolving
+}
+
+// isContextError reports whether err came from a canceled or expired context.
+func isContextError(err error) bool {
+	return stderrors.Is(err, context.Canceled) || stderrors.Is(err, context.DeadlineExceeded)
+}
+
+// isNetworkError reports whether err is a failure to reach AWS at all.
+// It doesn't match net.Error, because syscall.Errno satisfies that too and
+// a missing SSO token file would look like a network failure.
+func isNetworkError(err error) bool {
+	if _, ok := stderrors.AsType[*smithyhttp.RequestSendError](err); ok {
+		return true
+	}
+	if _, ok := stderrors.AsType[*net.OpError](err); ok {
+		return true
+	}
+	_, ok := stderrors.AsType[*net.DNSError](err)
+	return ok
 }
 
 // isAccessDenied checks if an error is an access denied error.
@@ -280,6 +428,12 @@ func isAccessDenied(err error) bool {
 			strings.Contains(code, "AccessDenied")
 	}
 	return false
+}
+
+// Region returns the region the client talks to. It is empty only when no
+// region was configured anywhere.
+func (c *SecretsClient) Region() string {
+	return c.resolvedRegion
 }
 
 // Name returns the backend name.
@@ -295,6 +449,10 @@ func mapAWSError(secretName string, err error) error {
 
 	if isAccessDenied(err) {
 		return &errors.AccessDeniedError{SecretName: secretName}
+	}
+
+	if isCredentialsError(err) {
+		return &errors.CredentialsError{Message: err.Error(), Underlying: err}
 	}
 
 	// Generic AWS error

@@ -191,3 +191,20 @@ func TestFileSinkKeyRequiredError(t *testing.T) {
 		t.Fatalf("unexpected message: %s", msg)
 	}
 }
+
+func TestCredentialsError_OnePassword(t *testing.T) {
+	err := CredentialsError{Backend: BackendOnePassword, Message: "run 'op signin'"}
+	assert.Equal(t, "1Password sign-in required: run 'op signin'", err.Error())
+	assert.NotContains(t, err.Error(), "AWS")
+}
+
+func TestBackendUnavailableError_Error(t *testing.T) {
+	err := BackendUnavailableError{Backend: "1password", Message: "op not found"}
+	assert.Equal(t, "1password backend unavailable: op not found", err.Error())
+}
+
+func TestSecretNotFoundError_OnePassword(t *testing.T) {
+	err := SecretNotFoundError{Backend: BackendOnePassword, SecretName: "Dev/app"}
+	assert.Contains(t, err.Error(), "1Password item \"Dev/app\" not found")
+	assert.NotContains(t, err.Error(), "AWS")
+}

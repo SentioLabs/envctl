@@ -79,7 +79,7 @@ func (m *mockSMClient) CreateSecret(
 }
 
 func newTestEditor(mock *mockSMClient) *AWSEditor {
-	return &AWSEditor{client: mock, region: "us-east-1"}
+	return &AWSEditor{client: mock, region: testRegionEast}
 }
 
 // mockGetSecretValue returns a mock function that returns

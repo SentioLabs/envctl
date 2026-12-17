@@ -42,7 +42,11 @@ type AWSError struct {
 
 func (e *AWSError) Error() string {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "AWS %s failed for %q: %s", e.Operation, e.SecretName, e.Message)
+	if e.SecretName == "" {
+		fmt.Fprintf(&sb, "AWS %s failed: %s", e.Operation, e.Message)
+	} else {
+		fmt.Fprintf(&sb, "AWS %s failed for %q: %s", e.Operation, e.SecretName, e.Message)
+	}
 	if e.Hint != "" {
 		sb.WriteString("\n  Hint: ")
 		sb.WriteString(e.Hint)
@@ -55,11 +59,16 @@ func (e *AWSError) Unwrap() error {
 }
 
 // SecretNotFoundError is returned when a secret doesn't exist.
+// Backend is empty for AWS and BackendOnePassword for 1Password.
 type SecretNotFoundError struct {
+	Backend    string
 	SecretName string
 }
 
 func (e *SecretNotFoundError) Error() string {
+	if e.Backend == BackendOnePassword {
+		return fmt.Sprintf("1Password item %q not found - check the vault and item name", e.SecretName)
+	}
 	return fmt.Sprintf("secret %q not found - check the secret name in AWS console", e.SecretName)
 }
 
@@ -69,6 +78,9 @@ type AccessDeniedError struct {
 }
 
 func (e *AccessDeniedError) Error() string {
+	if e.SecretName == "" {
+		return "access denied while resolving AWS credentials - check the role's trust policy and your IAM permissions"
+	}
 	return fmt.Sprintf("access denied to %q - check your IAM permissions", e.SecretName)
 }
 
@@ -96,16 +108,40 @@ func (e *KeyNotFoundError) Error() string {
 	return fmt.Sprintf("key %q not found in secret %q - available keys: %s", e.Key, e.SecretName, available)
 }
 
-// CredentialsError is returned when AWS credentials are missing or invalid.
+// BackendOnePassword names the 1Password backend in error values.
+const BackendOnePassword = "1password"
+
+// CredentialsError is returned when backend credentials are missing, invalid
+// or expired. Backend is empty for AWS and BackendOnePassword for 1Password.
 type CredentialsError struct {
-	Message string
+	Backend    string
+	Message    string
+	Underlying error
+}
+
+func (e *CredentialsError) Unwrap() error {
+	return e.Underlying
 }
 
 func (e *CredentialsError) Error() string {
+	if e.Backend == BackendOnePassword {
+		return "1Password sign-in required: " + e.Message
+	}
 	return fmt.Sprintf(
 		"AWS credentials not found: %s\n  Run 'aws configure' or 'aws sso login' to set up credentials",
 		e.Message,
 	)
+}
+
+// BackendUnavailableError is returned when a backend's tooling is missing,
+// such as the 1Password CLI not being on PATH.
+type BackendUnavailableError struct {
+	Backend string
+	Message string
+}
+
+func (e *BackendUnavailableError) Error() string {
+	return fmt.Sprintf("%s backend unavailable: %s", e.Backend, e.Message)
 }
 
 // SecretRefError is returned when a secret reference is invalid.

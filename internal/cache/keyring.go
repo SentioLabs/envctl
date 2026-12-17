@@ -22,9 +22,13 @@ const (
 	keyringIndexKey = "_index"
 )
 
+// keyringMu guards the keyring for the whole process. Every backend
+// instance shares one keyring and one index entry, so a lock per instance
+// would let two instances lose each other's index updates.
+var keyringMu sync.RWMutex
+
 // KeyringBackend stores cache entries in the OS keyring.
 type KeyringBackend struct {
-	mu        sync.RWMutex
 	hitCount  int64
 	missCount int64
 }
@@ -62,8 +66,8 @@ func (k *KeyringBackend) Name() string {
 
 // Get retrieves a cached entry from the keyring.
 func (k *KeyringBackend) Get(key string) (*Entry, error) {
-	k.mu.RLock()
-	defer k.mu.RUnlock()
+	keyringMu.RLock()
+	defer keyringMu.RUnlock()
 
 	data, err := keyring.Get(keyringService, key)
 	if err != nil {
@@ -96,8 +100,8 @@ func (k *KeyringBackend) Get(key string) (*Entry, error) {
 
 // Set stores a cache entry in the keyring.
 func (k *KeyringBackend) Set(key string, entry *Entry) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	keyringMu.Lock()
+	defer keyringMu.Unlock()
 
 	data, err := json.Marshal(entry)
 	if err != nil {
@@ -114,8 +118,8 @@ func (k *KeyringBackend) Set(key string, entry *Entry) error {
 
 // Delete removes a cache entry from the keyring.
 func (k *KeyringBackend) Delete(key string) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	keyringMu.Lock()
+	defer keyringMu.Unlock()
 
 	err := keyring.Delete(keyringService, key)
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
@@ -127,8 +131,8 @@ func (k *KeyringBackend) Delete(key string) error {
 
 // Clear removes all cache entries from the keyring.
 func (k *KeyringBackend) Clear() error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
+	keyringMu.Lock()
+	defer keyringMu.Unlock()
 
 	// Get index
 	keys := k.getIndex()
@@ -149,8 +153,8 @@ func (k *KeyringBackend) Clear() error {
 
 // Stats returns cache statistics.
 func (k *KeyringBackend) Stats() (*Stats, error) {
-	k.mu.RLock()
-	defer k.mu.RUnlock()
+	keyringMu.RLock()
+	defer keyringMu.RUnlock()
 
 	keys := k.getIndex()
 
