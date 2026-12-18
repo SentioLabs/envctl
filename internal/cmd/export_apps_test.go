@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Two applications that both include "shared", the way bacstack's api and
+// Two applications that both include "shared", the way a project's api and
 // web items both pull a shared 1Password item. include_all lets each source
 // contribute every key.
 const appsConfig = `version: 1

@@ -33,7 +33,7 @@ func keyRune(r rune) tea.KeyMsg {
 // TestVisualNormalMode verifies the default rendered state:
 // field table with cursor on first row, concealed values masked, help bar.
 func TestVisualNormalMode(t *testing.T) {
-	editor := NewFieldEditor("op://BACstack/Test Item", "Test Item", visualTestFields(), true)
+	editor := NewFieldEditor("op://MyCompany/Test Item", "Test Item", visualTestFields(), true)
 	editor.SetHeight(24)
 
 	golden.RequireEqual(t, []byte(editor.View()))
@@ -42,7 +42,7 @@ func TestVisualNormalMode(t *testing.T) {
 // TestVisualEditMode verifies the edit mode renders the text input
 // with the current field's value pre-filled.
 func TestVisualEditMode(t *testing.T) {
-	editor := NewFieldEditor("op://BACstack/Test Item", "Test Item", visualTestFields(), true)
+	editor := NewFieldEditor("op://MyCompany/Test Item", "Test Item", visualTestFields(), true)
 	editor.SetHeight(24)
 
 	// Move to REDIS_HOST (3rd field) and press Enter to edit
@@ -56,7 +56,7 @@ func TestVisualEditMode(t *testing.T) {
 // TestVisualPendingChanges verifies the status bar shows pending change count
 // after making edits.
 func TestVisualPendingChanges(t *testing.T) {
-	editor := NewFieldEditor("op://BACstack/Test Item", "Test Item", visualTestFields(), true)
+	editor := NewFieldEditor("op://MyCompany/Test Item", "Test Item", visualTestFields(), true)
 	editor.SetHeight(24)
 
 	// Edit first field: enter edit mode, type new value, confirm
@@ -73,7 +73,7 @@ func TestVisualPendingChanges(t *testing.T) {
 // TestVisualFilter verifies the filter narrows visible fields and shows
 // the active filter indicator.
 func TestVisualFilter(t *testing.T) {
-	editor := NewFieldEditor("op://BACstack/Test Item", "Test Item", visualTestFields(), true)
+	editor := NewFieldEditor("op://MyCompany/Test Item", "Test Item", visualTestFields(), true)
 	editor.SetHeight(24)
 
 	// Activate filter, type "app", accept
@@ -89,7 +89,7 @@ func TestVisualFilter(t *testing.T) {
 
 // TestVisualConfirmDelete verifies the delete confirmation overlay renders.
 func TestVisualConfirmDelete(t *testing.T) {
-	editor := NewFieldEditor("op://BACstack/Test Item", "Test Item", visualTestFields(), true)
+	editor := NewFieldEditor("op://MyCompany/Test Item", "Test Item", visualTestFields(), true)
 	editor.SetHeight(24)
 
 	editor = sendKey(editor, keyRune('d'))
@@ -100,7 +100,7 @@ func TestVisualConfirmDelete(t *testing.T) {
 // TestVisualConfirmDiscard verifies the discard confirmation overlay
 // when pressing Esc with pending changes.
 func TestVisualConfirmDiscard(t *testing.T) {
-	editor := NewFieldEditor("op://BACstack/Test Item", "Test Item", visualTestFields(), true)
+	editor := NewFieldEditor("op://MyCompany/Test Item", "Test Item", visualTestFields(), true)
 	editor.SetHeight(24)
 
 	// Make a change first

@@ -35,8 +35,8 @@ creating new items, and toggling field types (1Password).
 Example:
   envctl edit
   envctl edit --browse
-  envctl edit --vault BACstack
-  envctl edit --vault BACstack --item "Core API"
+  envctl edit --vault MyCompany
+  envctl edit --vault MyCompany --item "Core API"
   envctl edit --app myapp --env dev`,
 		RunE: runEdit,
 	}

@@ -8,7 +8,7 @@ import (
 
 // Source represents a secret source from the config with its backend info.
 type Source struct {
-	Name    string // secret reference (e.g., "BACstack Local - Core API")
+	Name    string // secret reference (e.g., "MyApp Local - Core API")
 	Backend string // "1pass" or "aws"
 }
 

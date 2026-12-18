@@ -1,7 +1,7 @@
 version: 1
 aws:
   region: us-east-1
-  profile: bactrack-dev
+  profile: mycompany-dev
 1pass:
   vault: Dev
   account: my-account
