@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -35,27 +36,15 @@ type KeyringBackend struct {
 
 // NewKeyringBackend creates a new keyring-based cache backend.
 func NewKeyringBackend() (*KeyringBackend, error) {
-	// Test if keyring is available with timeout
-	type result struct {
-		err error
+	return openKeyringBackend(context.Background())
+}
+
+// openKeyringBackend returns a backend once the keyring answers a probe. It
+// stops waiting when ctx ends.
+func openKeyringBackend(ctx context.Context) (*KeyringBackend, error) {
+	if err := checkKeyring(ctx); err != nil {
+		return nil, err
 	}
-	resultCh := make(chan result, 1)
-
-	go func() {
-		_, err := keyring.Get(keyringService, keyringIndexKey)
-		resultCh <- result{err: err}
-	}()
-
-	select {
-	case r := <-resultCh:
-		if r.err != nil && !errors.Is(r.err, keyring.ErrNotFound) {
-			// Keyring might not be available (e.g., no GUI session on Linux)
-			return nil, r.err
-		}
-	case <-time.After(keyringTimeout):
-		return nil, errKeyringTimeout
-	}
-
 	return &KeyringBackend{}, nil
 }
 
@@ -216,24 +205,63 @@ func (k *KeyringBackend) removeFromIndex(key string) error {
 	return keyring.Set(keyringService, keyringIndexKey, string(data))
 }
 
-// IsKeyringAvailable checks if the OS keyring is available.
-// Uses a timeout to avoid hanging on unresponsive secret-service daemons.
-func IsKeyringAvailable() bool {
-	resultCh := make(chan bool, 1)
+// keyringProbe reads the index entry to learn whether the keyring answers.
+// A missing entry still proves the keyring works. Tests replace it.
+var keyringProbe = func() error {
+	_, err := keyring.Get(keyringService, keyringIndexKey)
+	if errors.Is(err, keyring.ErrNotFound) {
+		return nil
+	}
+	return err
+}
 
-	go func() {
-		// Try to access the keyring
-		_, err := keyring.Get(keyringService, "_test_availability")
-		// ErrNotFound means keyring is available but key doesn't exist
-		// Any other error means keyring is not available
-		resultCh <- (err == nil || errors.Is(err, keyring.ErrNotFound))
-	}()
+// keyringCheck is the outcome of the process's one keyring probe. err is set
+// before done is closed.
+type keyringCheck struct {
+	done chan struct{}
+	err  error
+}
+
+var (
+	keyringCheckMu sync.Mutex
+	keyringChecked *keyringCheck
+)
+
+// checkKeyring reports whether the OS keyring answers. The first call starts
+// one probe for the whole process and every later call reuses its result, so
+// a hung secret-service daemon costs keyringTimeout at most once. A caller
+// whose ctx ends stops waiting, but the probe keeps running for the next one.
+func checkKeyring(ctx context.Context) error {
+	keyringCheckMu.Lock()
+	c := keyringChecked
+	if c == nil {
+		c = &keyringCheck{done: make(chan struct{})}
+		keyringChecked = c
+		go func() {
+			c.err = probeKeyring()
+			close(c.done)
+		}()
+	}
+	keyringCheckMu.Unlock()
 
 	select {
-	case result := <-resultCh:
-		return result
+	case <-c.done:
+		return c.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// probeKeyring runs keyringProbe and gives up after keyringTimeout. A probe
+// that hangs is left running, since go-keyring calls can't be cancelled.
+func probeKeyring() error {
+	result := make(chan error, 1)
+	go func() { result <- keyringProbe() }()
+
+	select {
+	case err := <-result:
+		return err
 	case <-time.After(keyringTimeout):
-		// Keyring is hanging, not available
-		return false
+		return errKeyringTimeout
 	}
 }

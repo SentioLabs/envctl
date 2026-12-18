@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"context"
 	"fmt"
 	"time"
 )
@@ -50,6 +51,12 @@ func DefaultOptions() Options {
 
 // NewManager creates a new cache manager.
 func NewManager(opts Options) (*Manager, error) {
+	return NewManagerContext(context.Background(), opts)
+}
+
+// NewManagerContext creates a new cache manager. It returns ctx's error if
+// ctx ends while it waits for the keyring to answer.
+func NewManagerContext(ctx context.Context, opts Options) (*Manager, error) {
 	m := &Manager{
 		ttl:     opts.TTL,
 		enabled: opts.Enabled,
@@ -65,15 +72,18 @@ func NewManager(opts Options) (*Manager, error) {
 	var err error
 	switch opts.Backend {
 	case BackendKeyring:
-		m.backend, err = NewKeyringBackend()
+		m.backend, err = openKeyringBackend(ctx)
 	case BackendFile:
 		m.backend, err = NewFileBackend(GetCacheDir())
 	case BackendAuto, "":
-		m.backend, err = selectBestBackend()
+		m.backend, err = selectBestBackend(ctx)
 	default:
 		return nil, fmt.Errorf("unknown cache backend: %s", opts.Backend)
 	}
 
+	if err != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		// If backend creation fails, disable caching but don't error
 		m.enabled = false
@@ -84,13 +94,14 @@ func NewManager(opts Options) (*Manager, error) {
 }
 
 // selectBestBackend selects the best available cache backend.
-func selectBestBackend() (Backend, error) {
+func selectBestBackend(ctx context.Context) (Backend, error) {
 	// Try keyring first (most secure)
-	if IsKeyringAvailable() {
-		backend, err := NewKeyringBackend()
-		if err == nil {
-			return backend, nil
-		}
+	backend, err := openKeyringBackend(ctx)
+	if err == nil {
+		return backend, nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
 	}
 
 	// Fall back to encrypted file cache
