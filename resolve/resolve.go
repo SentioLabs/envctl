@@ -208,7 +208,7 @@ func (r resolver) fromAWS(ctx context.Context, ref Ref, opts Options) (string, e
 	if identity == "" {
 		return fetch()
 	}
-	return r.cached([]string{"aws", client.Region(), identity}, ref, opts, fetch)
+	return r.cached(ctx, []string{"aws", client.Region(), identity}, ref, opts, fetch)
 }
 
 func (r resolver) fromOnePassword(ctx context.Context, ref Ref, opts Options) (string, error) {
@@ -224,7 +224,7 @@ func (r resolver) fromOnePassword(ctx context.Context, ref Ref, opts Options) (s
 	if !opts.OnePassword.Cache || !ok || !cacheEnabled(opts) {
 		return fetch()
 	}
-	return r.cached([]string{"1pass", identity, opts.OnePassword.Vault}, ref, opts, fetch)
+	return r.cached(ctx, []string{"1pass", identity, opts.OnePassword.Vault}, ref, opts, fetch)
 }
 
 // onePasswordIdentity names the 1Password account a call will read from.
@@ -249,15 +249,21 @@ func cacheEnabled(opts Options) bool {
 }
 
 // cached serves ref from the cache when it holds a fresh value, and stores
-// what fetch returns otherwise. Cache failures never fail the call.
-func (r resolver) cached(scope []string, ref Ref, opts Options, fetch func() (string, error)) (string, error) {
+// what fetch returns otherwise. Cache failures never fail the call, but a
+// ctx that ends while the cache waits for the keyring does.
+func (r resolver) cached(
+	ctx context.Context, scope []string, ref Ref, opts Options, fetch func() (string, error),
+) (string, error) {
 	ttl := opts.CacheTTL
 	if ttl == 0 {
 		ttl = DefaultCacheTTL
 	}
 
-	mgr, err := cache.NewManager(cache.Options{Enabled: true, TTL: ttl, Backend: r.cacheBackend})
+	mgr, err := cache.NewManagerContext(ctx, cache.Options{Enabled: true, TTL: ttl, Backend: r.cacheBackend})
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
 		return fetch()
 	}
 

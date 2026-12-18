@@ -73,6 +73,7 @@ func runRun(cmd *cobra.Command, args []string) error {
 	// directory, with its secret files, on disk. Release the root handler
 	// only now that this command's own trap is registered, so no signal falls
 	// back to the default disposition in between.
+	holdRunSignals()
 	releaseRootSignals()
 
 	overrides := parseOverrides(setFlags)

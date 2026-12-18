@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -150,15 +151,34 @@ environments:
 	return configPath, secretsPath
 }
 
+// syncBuffer is a bytes.Buffer that a test can read while exec.Cmd is still
+// copying the child's output into it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
 // envctlCmd builds an exec.Cmd that re-runs this test binary as envctl.
 func envctlCmd(
 	t *testing.T, secretsPath string, extraEnv []string, args ...string,
-) (cmd *exec.Cmd, stdout, stderr *bytes.Buffer) {
+) (cmd *exec.Cmd, stdout, stderr *syncBuffer) {
 	t.Helper()
 	cmd = exec.Command(os.Args[0], args...) //nolint:gosec // re-exec of the test binary
 	cmd.Env = append(os.Environ(), e2eChildEnv+"=1", e2eSecretsEnv+"="+secretsPath)
 	cmd.Env = append(cmd.Env, extraEnv...)
-	stdout, stderr = &bytes.Buffer{}, &bytes.Buffer{}
+	stdout, stderr = &syncBuffer{}, &syncBuffer{}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	return cmd, stdout, stderr

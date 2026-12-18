@@ -756,6 +756,8 @@ envctl caches secrets locally to improve performance and reduce AWS API calls. C
 2. **Subsequent requests**: Returns cached value if still valid (within TTL)
 3. **Expiration**: After TTL expires, next request fetches fresh data from AWS
 
+Entries are separated by region and by where AWS credentials come from: the profile, the `AWS_ACCESS_KEY_ID` keys or a web identity role. Two profiles in one region never share an entry.
+
 ### Security
 
 Cached secrets are stored securely:
@@ -1023,7 +1025,7 @@ A 1Password `Ref` names its field in `Secret` or in `Key`, not both.
 
 Empty `AWSOptions` fields fall back to the AWS SDK's default chain. `OnePasswordOptions` sets the default vault and the account.
 
-AWS values are cached by default with a 15-minute TTL. Set `NoCache` to skip the cache, or `CacheTTL` to change the TTL per call. A shorter `CacheTTL` also ignores cached values older than that TTL, and a negative one skips the cache. Entries are separated by region and by the access key ID of the credentials the SDK resolves. A cache hit therefore still needs valid AWS credentials.
+AWS values are cached by default with a 15-minute TTL. Set `NoCache` to skip the cache, or `CacheTTL` to change the TTL per call. A shorter `CacheTTL` also ignores cached values older than that TTL, and a negative one skips the cache. Entries are separated by region and by the credentials the SDK resolves: the access key ID for static keys, or the account for SSO and assume-role credentials. A call skips the cache when neither is known, and a cache hit still needs valid AWS credentials.
 
 1Password values aren't cached unless you set `OnePasswordOptions.Cache`. A cached value skips 1Password's unlock prompt until it expires. Caching also needs a known account (`Account`, `OP_ACCOUNT` or `OP_SERVICE_ACCOUNT_TOKEN`), and entries are separated by account and vault.
 

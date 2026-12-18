@@ -24,6 +24,7 @@ func testEntry() *Entry {
 // Each resolve call builds its own backend, so separate instances must not
 // lose each other's index updates.
 func TestKeyringBackend_ConcurrentInstancesKeepIndex(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	keyring.MockInit()
 	const n = 40
 
@@ -37,6 +38,37 @@ func TestKeyringBackend_ConcurrentInstancesKeepIndex(t *testing.T) {
 	wg.Wait()
 
 	assert.Len(t, (&KeyringBackend{}).getIndex(), n)
+}
+
+// Get removes an expired entry from the index while other goroutines read,
+// so it must hold the write lock.
+func TestKeyringBackend_ConcurrentGetsOfExpiredEntries(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	keyring.MockInit()
+	b := &KeyringBackend{}
+	expired := testEntry()
+	expired.ExpiresAt = time.Now().Add(-time.Minute)
+	const n = 20
+	for i := range n {
+		require.NoError(t, b.Set(fmt.Sprintf("key-%d", i), expired))
+	}
+
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			got, err := b.Get(fmt.Sprintf("key-%d", i))
+			if err != nil {
+				t.Error(err)
+			}
+			assert.Nil(t, got)
+		})
+	}
+	wg.Wait()
+
+	assert.Empty(t, b.getIndex())
+	stats, err := b.Stats()
+	require.NoError(t, err)
+	assert.Equal(t, int64(n), stats.MissCount)
 }
 
 // A reader in one instance must never see a half-written file from another.
