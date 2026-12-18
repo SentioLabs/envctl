@@ -151,7 +151,7 @@ envctl edit
 ┌─ envctl edit ─────────────────────────────┐
 │ Select a vault:                           │
 │                                           │
-│   > BACstack                              │
+│   > MyCompany                             │
 │     Personal                              │
 │     Shared-Infra                          │
 │                                           │
@@ -163,12 +163,12 @@ envctl edit
 #### Screen 2: Item List
 
 ```
-┌─ BACstack ────────────────────────────────┐
+┌─ MyCompany ───────────────────────────────┐
 │ Select an item:                           │
 │                                           │
-│   > BACstack Local - Core API             │
-│     BACstack Staging - Core API           │
-│     BACstack Prod - Core API              │
+│   > MyApp Local - Core API                │
+│     MyApp Staging - Core API              │
+│     MyApp Prod - Core API                 │
 │                                           │
 │ esc back  enter select  n new item        │
 │ / filter  q quit                          │
@@ -178,7 +178,7 @@ envctl edit
 #### Screen 3: Field Editor
 
 ```
-┌─ BACstack Local - Core API ───────────────┐
+┌─ MyApp Local - Core API ──────────────────┐
 │ KEY              VALUE        TYPE         │
 │───────────────────────────────────────────-│
 │ APP_SERVER_PORT  8080         text         │
@@ -209,8 +209,8 @@ Inline edit mode:
 ```
 envctl edit                              # full browse mode
 envctl edit --backend onepassword        # skip backend detection
-envctl edit --vault BACstack             # skip vault picker
-envctl edit --vault BACstack --item "Core API"  # skip to field editor
+envctl edit --vault MyCompany             # skip vault picker
+envctl edit --vault MyCompany --item "Core API"  # skip to field editor
 ```
 
 ### Package Structure

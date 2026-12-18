@@ -11,7 +11,7 @@ import (
 func testSources() []tui.Source {
 	return []tui.Source{
 		{Name: "myapp/dev/db", Backend: testBackendAWS},
-		{Name: "BACstack Local - Core API", Backend: testBackend1Pass},
+		{Name: "MyApp Local - Core API", Backend: testBackend1Pass},
 		{Name: "myapp/dev/cache", Backend: testBackendAWS},
 	}
 }
@@ -116,8 +116,8 @@ func TestSecretListUpdate(t *testing.T) {
 		if updated.Selected() == nil {
 			t.Fatal("expected a source to be selected")
 		}
-		if updated.Selected().Name != "BACstack Local - Core API" {
-			t.Errorf("expected selected source name %q, got %q", "BACstack Local - Core API", updated.Selected().Name)
+		if updated.Selected().Name != "MyApp Local - Core API" {
+			t.Errorf("expected selected source name %q, got %q", "MyApp Local - Core API", updated.Selected().Name)
 		}
 	})
 }

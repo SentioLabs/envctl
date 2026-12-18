@@ -163,7 +163,7 @@ from an AWS secret in the same environment:
     dev:
       - secret: My App Dev Secrets    # Uses 1pass (default_backend)
 
-      - secret: dev/bacstack/core-api/app-secrets
+      - secret: dev/myapp/core-api/app-secrets
         backend: aws                  # Routes to AWS
         keys:
           - key: database_host

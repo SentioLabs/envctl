@@ -331,13 +331,13 @@ Export the run directory with `files_dir_as` and mount it read-only:
 services:
   api:
     volumes:
-      - ${ASGARD_SAML_DIR:-./certs}:/secrets/saml:ro
+      - ${MYAPP_SAML_DIR:-./certs}:/secrets/saml:ro
     environment:
       APP_SAML_KEY_FILE: /secrets/saml/sp.key
 ```
 
 ```bash
-envctl run -a asgard-api -e local-saml -- docker compose up -d --wait
+envctl run -a myapp-api -e local-saml -- docker compose up -d --wait
 ```
 
 Two things to know about detached compose:
@@ -663,20 +663,20 @@ exported.
 version: 1
 
 applications:
-  asgard-api:
-    files_dir_as: ASGARD_SAML_DIR         # optional: exports the run directory
+  myapp-api:
+    files_dir_as: MYAPP_SAML_DIR         # optional: exports the run directory
     local-saml:
-      - secret: BACstack Local - Asgard API
-      - secret: dev/bacstack/asgard-api/saml_sp_key
+      - secret: MyApp Local - API
+      - secret: dev/myapp/api/saml_sp_key
         backend: aws
         file:
           name: sp.key                     # written under the run directory
           mode: "0600"                     # default
           path_as: APP_SAML_KEY_FILE       # exports the path, never the content
-      - secret: dev/bacstack/asgard-api/saml_sp_cert
+      - secret: dev/myapp/api/saml_sp_cert
         backend: aws
         file: { name: sp.crt, mode: "0644", path_as: APP_SAML_CERT_FILE }
-      - secret: dev/bacstack/asgard-api/saml_idp_metadata
+      - secret: dev/myapp/api/saml_idp_metadata
         backend: aws
         file: { name: google-idp-metadata.xml, path_as: APP_SAML_IDP_METADATA_FILE }
 ```
@@ -1122,7 +1122,7 @@ Examples:
   envctl edit                                    # Config-driven mode
   envctl edit --browse                           # Browse all vaults
   envctl edit --app core-api --env local         # Skip to secret list
-  envctl edit --vault BACstack --item "Core API" # Skip to field editor
+  envctl edit --vault MyCompany --item "Core API" # Skip to field editor
 ```
 
 Keybindings in the field editor:
