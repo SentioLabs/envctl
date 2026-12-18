@@ -184,7 +184,7 @@ func (f *fakeSecretValueAPI) GetSecretValue(
 }
 
 func newRawTestClient(fake *fakeSecretValueAPI, mgr *cache.Manager) *SecretsClient {
-	return &SecretsClient{client: fake, region: testRegionEast, cache: mgr}
+	return &SecretsClient{client: fake, cacheScope: cacheScope(testRegionEast, "profile=default"), cache: mgr}
 }
 
 // newFileCache builds an encrypted file-backed cache rooted in a temp dir.
@@ -256,11 +256,11 @@ func TestGetSecretRaw_CachesUnderOwnKey(t *testing.T) {
 	assert.Equal(t, first, second)
 	assert.Equal(t, 1, fake.calls, "second read must come from cache")
 
-	parsed, err := mgr.Get(testRegionEast, "app/plain")
+	parsed, err := mgr.Get(c.cacheScope, "app/plain")
 	require.NoError(t, err)
 	assert.Nil(t, parsed, "raw fetch must not populate the parsed cache entry")
 
-	rawEntry, err := mgr.Get(testRegionEast, rawCachePrefix+"app/plain")
+	rawEntry, err := mgr.Get(c.cacheScope, rawCachePrefix+"app/plain")
 	require.NoError(t, err)
 	require.NotNil(t, rawEntry)
 	assert.NotEqual(t, "plain\n", rawEntry[rawCacheKey], "cached raw value is base64, not plaintext")

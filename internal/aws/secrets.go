@@ -8,6 +8,7 @@ import (
 	stderrors "errors"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,8 +48,8 @@ type SecretValueAPI interface {
 // SecretsClient provides access to AWS Secrets Manager.
 type SecretsClient struct {
 	client         SecretValueAPI
-	region         string // configured region; keys the CLI cache
 	resolvedRegion string // region the SDK settled on
+	cacheScope     string // keys the CLI cache by region and credential source
 	credentials    aws.CredentialsProvider
 	cache          *cache.Manager
 	noCache        bool
@@ -97,13 +98,10 @@ func NewSecretsClientWithOptions(ctx context.Context, opts ClientOptions) (*Secr
 		}
 	}
 
-	// The CLI cache stays keyed by the configured region. Keying it by the
-	// SDK's region would let an implicit-region read match an entry another
-	// profile cached under an explicit region.
 	return &SecretsClient{
 		client:         secretsmanager.NewFromConfig(cfg),
-		region:         opts.Region,
 		resolvedRegion: cfg.Region,
+		cacheScope:     cacheScope(cfg.Region, credentialSource(cfg, opts.Profile)),
 		credentials:    cfg.Credentials,
 		cache:          opts.Cache,
 		noCache:        opts.NoCache,
@@ -112,17 +110,67 @@ func NewSecretsClientWithOptions(ctx context.Context, opts ClientOptions) (*Secr
 }
 
 // NewSecretsClientWithAPI builds a client around an existing API value.
-// region is the region api talks to. opts.Region and opts.Profile are ignored.
+// region is the region api talks to. opts.Profile names the profile api
+// uses, for the cache key only. opts.Region is ignored.
 func NewSecretsClientWithAPI(api SecretValueAPI, region string, opts ClientOptions) *SecretsClient {
+	profile := opts.Profile
+	if profile == "" {
+		profile = defaultProfile
+	}
 	return &SecretsClient{
 		client:         api,
-		region:         region,
 		resolvedRegion: region,
+		cacheScope:     cacheScope(region, "profile="+profile),
 		credentials:    opts.Credentials,
 		cache:          opts.Cache,
 		noCache:        opts.NoCache,
 		refresh:        opts.Refresh,
 	}
+}
+
+// defaultProfile is the shared config profile the SDK uses when none is set.
+const defaultProfile = "default"
+
+// credentialSource names where the SDK takes credentials from, in the SDK's
+// own order. A profile set in code wins. Then come the AWS_ACCESS_KEY_ID
+// keys, a web identity token file, and last the AWS_PROFILE profile. It reads
+// only what LoadDefaultConfig already loaded, so it makes no network call.
+func credentialSource(cfg aws.Config, explicitProfile string) string {
+	if explicitProfile != "" {
+		return "profile=" + explicitProfile
+	}
+
+	var (
+		env    config.EnvConfig
+		shared config.SharedConfig
+	)
+	for _, src := range cfg.ConfigSources {
+		switch v := src.(type) {
+		case config.EnvConfig:
+			env = v
+		case config.SharedConfig:
+			shared = v
+		}
+	}
+
+	switch {
+	case env.Credentials.HasKeys():
+		return "key=" + env.Credentials.AccessKeyID
+	case env.WebIdentityTokenFilePath != "":
+		return "role=" + env.RoleARN
+	case shared.Profile != "":
+		return "profile=" + shared.Profile
+	default:
+		return "profile=" + defaultProfile
+	}
+}
+
+// cacheScope keys CLI cache entries by region and credential source, so two
+// profiles in one region never share an entry. Quoting keeps the parts apart,
+// and the leading quote keeps these keys apart from the resolve package's
+// keys, which start with "[".
+func cacheScope(region, source string) string {
+	return strconv.Quote(region) + "|" + strconv.Quote(source)
 }
 
 // Identity names whose secrets the client reads, so callers can keep cached
@@ -168,7 +216,7 @@ func (c *SecretsClient) Identity(ctx context.Context) (string, error) {
 func (c *SecretsClient) GetSecret(ctx context.Context, secretName string) (map[string]string, error) {
 	// Check cache first (unless disabled or refresh requested)
 	if c.cache != nil && !c.noCache && !c.refresh {
-		if cached, err := c.cache.Get(c.region, secretName); err == nil && cached != nil {
+		if cached, err := c.cache.Get(c.cacheScope, secretName); err == nil && cached != nil {
 			return cached, nil
 		}
 	}
@@ -181,7 +229,7 @@ func (c *SecretsClient) GetSecret(ctx context.Context, secretName string) (map[s
 
 	// Store in cache
 	if c.cache != nil && !c.noCache {
-		_ = c.cache.Set(c.region, secretName, secrets)
+		_ = c.cache.Set(c.cacheScope, secretName, secrets)
 	}
 
 	return secrets, nil
@@ -317,7 +365,7 @@ func (c *SecretsClient) GetSecretRaw(ctx context.Context, secretName string) ([]
 	}
 
 	if c.cache != nil && !c.noCache {
-		_ = c.cache.Set(c.region, cacheName, map[string]string{
+		_ = c.cache.Set(c.cacheScope, cacheName, map[string]string{
 			rawCacheKey: base64.StdEncoding.EncodeToString(data),
 		})
 	}
@@ -329,7 +377,7 @@ func (c *SecretsClient) GetSecretRaw(ctx context.Context, secretName string) ([]
 // It returns false on any cache miss or decode failure so the caller falls
 // back to fetching from AWS.
 func (c *SecretsClient) rawFromCache(cacheName string) ([]byte, bool) {
-	cached, err := c.cache.Get(c.region, cacheName)
+	cached, err := c.cache.Get(c.cacheScope, cacheName)
 	if err != nil || cached == nil {
 		return nil, false
 	}
