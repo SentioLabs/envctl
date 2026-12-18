@@ -2,6 +2,17 @@
 
 All notable changes to envctl will be documented in this file.
 
+## [0.9.1](https://github.com/SentioLabs/envctl/compare/v0.9.0...v0.9.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **aws:** key the CLI cache by credential source ([efa210a](https://github.com/SentioLabs/envctl/commit/efa210a46475544bc2d622fb03a19d5cc16f46bb))
+* **cache:** lock the keyring index across processes ([150ea0a](https://github.com/SentioLabs/envctl/commit/150ea0acb318938f2d699557dac5de46d9fe9df6))
+* **cache:** probe the keyring once and honor ctx ([f0a09f4](https://github.com/SentioLabs/envctl/commit/f0a09f426344f441e2128f80c71d5095a242f11f))
+* close cache and signal handling gaps ([8542728](https://github.com/SentioLabs/envctl/commit/8542728549326661d6f4130504ead8fa24c6bbb1))
+* **cmd:** keep signals caught until run exits ([7b45f87](https://github.com/SentioLabs/envctl/commit/7b45f8711e5842448996f77257a2c44ff4f8e937))
+
 ## [0.9.0](https://github.com/SentioLabs/envctl/compare/v0.8.0...v0.9.0) (2026-12-17)
 
 
