@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -27,6 +29,38 @@ const (
 // instance shares one keyring and one index entry, so a lock per instance
 // would let two instances lose each other's index updates.
 var keyringMu sync.RWMutex
+
+// lockWait is how long a keyring write waits for another envctl process to
+// release the index lock before it goes ahead without it.
+var lockWait = 2 * time.Second
+
+// keyringLockName is the file other envctl processes lock before they
+// rewrite the keyring index. It lives in a subdirectory of the cache dir,
+// which the file backend's Clear and Stats skip.
+const (
+	keyringLockDir  = "locks"
+	keyringLockName = "keyring.lock"
+)
+
+// keyringLockPath is where lockKeyring takes its cross-process lock.
+func keyringLockPath() string {
+	return filepath.Join(GetCacheDir(), keyringLockDir, keyringLockName)
+}
+
+// lockKeyring serializes keyring index updates across goroutines and, where
+// flock exists, across processes. The cross-process lock is best effort.
+func lockKeyring() (unlock func()) {
+	keyringMu.Lock()
+	unlockFile := func() {}
+	path := keyringLockPath()
+	if err := os.MkdirAll(filepath.Dir(path), dirPerm); err == nil {
+		unlockFile, _ = lockFile(path)
+	}
+	return func() {
+		unlockFile()
+		keyringMu.Unlock()
+	}
+}
 
 // KeyringBackend stores cache entries in the OS keyring.
 type KeyringBackend struct {
@@ -54,9 +88,10 @@ func (k *KeyringBackend) Name() string {
 }
 
 // Get retrieves a cached entry from the keyring.
+// It takes the write lock because an expired entry also leaves the index.
 func (k *KeyringBackend) Get(key string) (*Entry, error) {
-	keyringMu.RLock()
-	defer keyringMu.RUnlock()
+	unlock := lockKeyring()
+	defer unlock()
 
 	data, err := keyring.Get(keyringService, key)
 	if err != nil {
@@ -89,8 +124,8 @@ func (k *KeyringBackend) Get(key string) (*Entry, error) {
 
 // Set stores a cache entry in the keyring.
 func (k *KeyringBackend) Set(key string, entry *Entry) error {
-	keyringMu.Lock()
-	defer keyringMu.Unlock()
+	unlock := lockKeyring()
+	defer unlock()
 
 	data, err := json.Marshal(entry)
 	if err != nil {
@@ -107,8 +142,8 @@ func (k *KeyringBackend) Set(key string, entry *Entry) error {
 
 // Delete removes a cache entry from the keyring.
 func (k *KeyringBackend) Delete(key string) error {
-	keyringMu.Lock()
-	defer keyringMu.Unlock()
+	unlock := lockKeyring()
+	defer unlock()
 
 	err := keyring.Delete(keyringService, key)
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
@@ -120,8 +155,8 @@ func (k *KeyringBackend) Delete(key string) error {
 
 // Clear removes all cache entries from the keyring.
 func (k *KeyringBackend) Clear() error {
-	keyringMu.Lock()
-	defer keyringMu.Unlock()
+	unlock := lockKeyring()
+	defer unlock()
 
 	// Get index
 	keys := k.getIndex()
