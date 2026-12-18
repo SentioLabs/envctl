@@ -146,6 +146,26 @@ func releaseRootSignals() {
 	rootSignals = nil
 }
 
+// heldRunSignals catches the signals envctl run forwards for the rest of the
+// process. holdRunSignals arms it once.
+var (
+	heldRunSignalsOnce sync.Once
+	heldRunSignals     chan os.Signal
+)
+
+// holdRunSignals keeps SIGINT, SIGTERM and SIGHUP caught until the process
+// exits. envctl run removes its own trap when it returns, and a signal that
+// arrived before os.Exit would then kill envctl and replace the child's exit
+// code. Nothing reads the channel, so held signals are dropped. A caught
+// signal reverts to the default in exec'd children, which signal.Ignore
+// would not do.
+func holdRunSignals() {
+	heldRunSignalsOnce.Do(func() {
+		heldRunSignals = make(chan os.Signal, 1)
+		signal.Notify(heldRunSignals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	})
+}
+
 // commandContext returns the context cobra attached to cmd. It falls back to
 // context.Background() because the tests call the RunE functions directly
 // with commands that never went through Execute.
